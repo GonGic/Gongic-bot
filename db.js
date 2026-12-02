@@ -7,6 +7,13 @@ const NOMBRES = {
   canales: 'canales',
   ajustes: 'ajustes_servicio',
   servicio: 'servicio_social',
+  scrum: 'scrum',
+  inhabiles: 'dias_inhabiles',
+  nombres: 'nombres_ss',
+  periodos: 'periodos_servicio',
+  estado: 'estado',
+  youtubeCanales: 'youtube_canales',
+  youtubeVideos: 'youtube_videos',
 };
 
 let client;
@@ -27,6 +34,7 @@ async function conectar() {
     col.sesiones.createIndex({ userId: 1 }, { unique: true, partialFilterExpression: { abierta: true } }),
     col.sesiones.createIndex({ userId: 1, inicio: 1 }),
     col.ajustes.createIndex({ userId: 1, fecha: 1 }),
+    col.scrum.createIndex({ fecha: 1 }),
   ]);
   return client;
 }
@@ -47,6 +55,11 @@ async function abrirSesion(userId, canal, inicio = new Date()) {
 async function cerrarSesion(userId, fin = new Date()) {
   const r = await col.sesiones.updateOne({ userId, abierta: true }, { $set: { fin }, $unset: { abierta: '' } });
   return r.modifiedCount === 1;
+}
+
+// Todas las sesiones de un usuario, de la más vieja a la más nueva (para la constancia).
+async function sesionesDe(userId) {
+  return col.sesiones.find({ userId }).sort({ inicio: 1 }).toArray();
 }
 
 async function sesionesAbiertas() {
@@ -141,7 +154,142 @@ async function listarCanales() {
   return col.canales.find().toArray();
 }
 
+// ---------- Scrum (#update-scrum) ----------
+// Solo guarda quién publicó y qué día, no el texto. _id = "userId:YYYY-MM-DD".
+async function registrarScrum(userId, fecha) {
+  try {
+    await col.scrum.updateOne({ _id: `${userId}:${fecha}` }, { $setOnInsert: { userId, fecha, primera: new Date() } }, { upsert: true });
+  } catch (e) {
+    if (e.code !== 11000) throw e; // dos mensajes al mismo tiempo: ya quedó registrado
+  }
+}
+
+// Set de "userId:fecha" con update entre dos fechas (incluidas).
+async function scrumEntre(desde, hasta) {
+  const docs = await col.scrum.find({ fecha: { $gte: desde, $lte: hasta } }, { projection: { _id: 1 } }).toArray();
+  return new Set(docs.map((d) => d._id));
+}
+
+// ---------- Días inhábiles (_id = 'YYYY-MM-DD') ----------
+async function agregarInhabil(fecha, motivo, adminId) {
+  const r = await col.inhabiles.updateOne(
+    { _id: fecha },
+    { $setOnInsert: { motivo, adminId, agregadoEn: new Date() } },
+    { upsert: true },
+  );
+  return r.upsertedCount === 1;
+}
+
+async function quitarInhabil(fecha) {
+  return (await col.inhabiles.deleteOne({ _id: fecha })).deletedCount === 1;
+}
+
+// Map fecha -> motivo, entre dos fechas (incluidas).
+async function inhabilesEntre(desde, hasta) {
+  const docs = await col.inhabiles.find({ _id: { $gte: desde, $lte: hasta } }).toArray();
+  return new Map(docs.map((d) => [d._id, d.motivo]));
+}
+
+async function listarInhabiles(desde) {
+  return col.inhabiles.find({ _id: { $gte: desde } }).sort({ _id: 1 }).toArray();
+}
+
+// ---------- Nombre completo del SS (para la constancia) ----------
+async function guardarNombre(userId, nombre, adminId) {
+  await col.nombres.updateOne({ _id: userId }, { $set: { nombre, adminId, fecha: new Date() } }, { upsert: true });
+}
+
+async function nombreDe(userId) {
+  return (await col.nombres.findOne({ _id: userId }))?.nombre ?? null;
+}
+
+// ---------- Periodo de servicio (_id = userId, inicio y fin 'YYYY-MM-DD') ----------
+// Al reasignar se borra avisoFin, así que se vuelve a avisar al llegar la nueva fecha de fin.
+async function asignarPeriodo(userId, inicio, fin, adminId) {
+  await col.periodos.updateOne(
+    { _id: userId },
+    { $set: { inicio, fin, asignadoPor: adminId, asignadoEn: new Date() }, $unset: { avisoFin: '' } },
+    { upsert: true },
+  );
+}
+
+async function quitarPeriodo(userId) {
+  return (await col.periodos.deleteOne({ _id: userId })).deletedCount === 1;
+}
+
+// Map userId -> { inicio, fin }. Sin lista, todos.
+async function periodos(userIds) {
+  const docs = await col.periodos.find(userIds ? { _id: { $in: userIds } } : {}).toArray();
+  return new Map(docs.map((d) => [d._id, d]));
+}
+
+// Periodos que ya terminaron (fin antes de hoy) y aún no se avisan.
+async function periodosVencidos(hoy) {
+  return col.periodos.find({ fin: { $lt: hoy }, avisoFin: { $exists: false } }).toArray();
+}
+
+// Marca el aviso de fin de periodo. Devuelve true solo la primera vez (para avisar una sola vez).
+async function marcarAvisoFin(userId, fin) {
+  const r = await col.periodos.updateOne({ _id: userId, fin, avisoFin: { $exists: false } }, { $set: { avisoFin: new Date() } });
+  return r.modifiedCount === 1;
+}
+
+// ---------- Marcas de envío (colección estado) ----------
+async function leerMarca(id) {
+  return (await col.estado.findOne({ _id: id }))?.ultimo ?? null;
+}
+
+// Guarda la marca solo si era distinta. Devuelve true si la tomó (para enviar una sola vez).
+async function tomarMarca(id, valor) {
+  try {
+    const r = await col.estado.updateOne({ _id: id, ultimo: { $ne: valor } }, { $set: { ultimo: valor, en: new Date() } }, { upsert: true });
+    return r.modifiedCount === 1 || r.upsertedCount === 1;
+  } catch (e) {
+    if (e.code === 11000) return false; // ya tenía ese valor
+    throw e;
+  }
+}
+
+// ---------- YouTube (_id = ID del canal UC… / ID del video) ----------
+// agregadoEn marca desde cuándo se anuncian videos: los anteriores no se publican.
+async function agregarCanalYoutube(canalId, nombre, adminId) {
+  const r = await col.youtubeCanales.updateOne(
+    { _id: canalId },
+    { $set: { nombre }, $setOnInsert: { agregadoPor: adminId, agregadoEn: new Date() } },
+    { upsert: true },
+  );
+  return r.upsertedCount === 1;
+}
+
+async function quitarCanalYoutube(canalId) {
+  return (await col.youtubeCanales.deleteOne({ _id: canalId })).deletedCount === 1;
+}
+
+async function canalesYoutube() {
+  return col.youtubeCanales.find().toArray();
+}
+
+// Marca un video como anunciado. Devuelve true solo la primera vez (para anunciarlo una sola vez).
+async function marcarVideo(videoId, canalId, titulo, publicado) {
+  try {
+    const r = await col.youtubeVideos.updateOne(
+      { _id: videoId },
+      { $setOnInsert: { canalId, titulo, publicado, anunciadoEn: new Date() } },
+      { upsert: true },
+    );
+    return r.upsertedCount === 1;
+  } catch (e) {
+    if (e.code === 11000) return false;
+    throw e;
+  }
+}
+
 module.exports = {
+  agregarCanalYoutube, quitarCanalYoutube, canalesYoutube, marcarVideo,
+  sesionesDe, registrarScrum, scrumEntre, agregarInhabil, quitarInhabil, inhabilesEntre, listarInhabiles,
+  guardarNombre, nombreDe, asignarPeriodo, quitarPeriodo, periodos, periodosVencidos, marcarAvisoFin,
+  leerMarca, tomarMarca,
+
   conectar, abrirSesion, cerrarSesion, sesionesAbiertas, sesionesEntre,
   totalesServicio, totalServicio, ajustarServicio, ajustesDe, marcarCompletado, completados,
   agregarCanal, quitarCanal, listarCanales,

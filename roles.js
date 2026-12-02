@@ -31,4 +31,11 @@ function textoConsultables(quien) {
   return [...tipos].join(', ').replace(/, ([^,]*)$/, ' y $1');
 }
 
-module.exports = { normalizar, rolDe, tipo, esColaborador, esSS, esAdmin, puedeVerListaSS, puedeConsultar, textoConsultables };
+// Roles de alumnos para mencionar en noticias: { texto: '<@&id> <@&id>', ids }.
+function mencionAlumnos(guild) {
+  const nombres = new Set(cfg.rolesAlumnos.map(normalizar));
+  const lista = [...(guild?.roles.cache.filter((r) => nombres.has(normalizar(r.name))).values() ?? [])];
+  return { texto: lista.map((r) => `${r}`).join(' '), ids: lista.map((r) => r.id) };
+}
+
+module.exports = { mencionAlumnos, normalizar, rolDe, tipo, esColaborador, esSS, esAdmin, puedeVerListaSS, puedeConsultar, textoConsultables };

@@ -1,18 +1,26 @@
 const {
-  Client, GatewayIntentBits, Events, MessageFlags, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle,
-  PermissionFlagsBits,
+  Client, GatewayIntentBits, Events, MessageFlags, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  PermissionFlagsBits, AttachmentBuilder, escapeMarkdown,
 } = require('discord.js');
 const cfg = require('./config');
 const db = require('./db');
 const roles = require('./roles');
 const horas = require('./horas');
 const comandos = require('./comandos');
+const avisos = require('./avisos');
+const youtube = require('./youtube');
+const reporte = require('./reporte');
+const { generarConstancia } = require('./constancia');
+const {
+  COLORES, COLOR_OTRO, COLOR_BOT, COLOR_ERROR, armarEmbed, lineasHasta,
+} = require('./embeds');
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers, // para leer los roles de cada colaborador
     GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMessages, // para saber quién publicó en #update-scrum (no lee el texto)
   ],
 });
 
@@ -56,6 +64,9 @@ client.once(Events.ClientReady, async (c) => {
   };
   revisarAbiertas().catch((e) => console.error('Error al revisar el servicio social:', e));
   setInterval(() => revisarAbiertas().catch((e) => console.error('Error al revisar el servicio social:', e)), 60_000);
+
+  avisos.iniciar(c); // aviso diario, recordatorio de scrum, reporte quincenal y fin de periodo
+  youtube.iniciar(c); // videos nuevos de YouTube en noticias
 });
 
 // ---------- Servicio social: aviso al completar la meta (una sola vez) ----------
@@ -65,11 +76,29 @@ async function revisarMeta(userId) {
   if (!roles.esSS(miembro)) return;
   const { minutos } = await db.totalServicio(userId);
   if (minutos < horas.META_MIN || !(await db.marcarCompletado(userId))) return;
-  client.users.send(userId, { embeds: [armarEmbed(horas.textoCompletado(userId, miembro.displayName, minutos, false), COLORES.SS)] })
+  // La constancia va adjunta; si no se puede generar, los avisos salen igual sin ella.
+  const c = await generarConstancia(userId, miembro.displayName).catch((e) => { console.error('Error al generar la constancia:', e); return null; });
+  const archivo = () => (c ? [new AttachmentBuilder(c.archivo.attachment, { name: c.archivo.name })] : []);
+  client.users.send(userId, { embeds: [armarEmbed(horas.textoCompletado(userId, miembro.displayName, minutos, false), COLORES.SS)], files: archivo() })
     .catch(() => {}); // si tiene los DMs cerrados, se ignora
+  const paraCanal = horas.textoCompletado(userId, miembro.displayName, minutos, true);
+  if (c?.faltaNombre) paraCanal.descripcion += '\n\n⚠️ Falta registrar su nombre completo con `/servicio-social nombre`; la constancia usa su nombre de Discord. Después puedes generarla otra vez con `/servicio-social constancia`.';
+  if (!c) paraCanal.descripcion += '\n\n⚠️ No se pudo generar la constancia. Inténtalo con `/servicio-social constancia`.';
   const canal = await client.channels.fetch(cfg.canalAvisosId).catch(() => null);
-  await canal?.send({ embeds: [armarEmbed(horas.textoCompletado(userId, miembro.displayName, minutos, true), COLORES.SS)] }); // las menciones en un embed no notifican
+  await canal?.send({ embeds: [armarEmbed(paraCanal, COLORES.SS)], files: archivo() }); // las menciones en un embed no notifican
+  await avisos.avisarAdmins({ embeds: [armarEmbed({
+    titulo: '✅ Servicio social completado',
+    descripcion: `**${escapeMarkdown(miembro.displayName)}** completó su servicio social: **${horas.duracion(minutos * 60000)}**.`,
+  }, COLORES.SS)] });
 }
+
+// ---------- Scrum: registra quién publicó en #update-scrum (o en sus hilos) cada día ----------
+client.on(Events.MessageCreate, (m) => {
+  if (m.guildId !== cfg.guildId || m.author.bot) return;
+  if (m.channelId !== cfg.canalScrumId && m.channel.parentId !== cfg.canalScrumId) return;
+  if (!roles.esColaborador(m.member)) return;
+  db.registrarScrum(m.author.id, horas.fechaDe(m.createdAt)).catch((e) => console.error('Error al registrar el scrum:', e));
+});
 
 // ---------- Registro de horas ----------
 // Los cambios de cada persona se procesan en orden (si sale y vuelve rápido, no se cruzan).
@@ -92,22 +121,7 @@ client.on(Events.VoiceStateUpdate, (antes, ahora) => {
   });
 });
 
-// ---------- Embeds ----------
-// Color de la barra del embed según el rol de la persona consultada.
-const COLORES = { SS: 0x2ecc71, Programador: 0x3498db, PM: 0x9b59b6 };
-const COLOR_OTRO = 0x95a5a6;
-const COLOR_BOT = 0x3498db; // mensajes de administración
-const COLOR_ERROR = 0xe74c3c;
-
-// datos = { titulo?, descripcion, campos?, pie? } (lo que devuelve horas.js)
-function armarEmbed(datos, color) {
-  const e = new EmbedBuilder().setColor(color).setDescription(datos.descripcion.slice(0, 4096)).setTimestamp();
-  if (datos.titulo) e.setTitle(datos.titulo);
-  if (datos.campos?.length) e.addFields(datos.campos);
-  e.setFooter({ text: datos.pie ?? horas.PIE });
-  return e;
-}
-
+// ---------- Embeds (armarEmbed y colores en embeds.js) ----------
 const responder = (i, datos, color) => i.reply({ embeds: [armarEmbed(datos, color)], flags: EF });
 const error = (i, texto) => responder(i, { descripcion: `⚠️ ${texto}` }, COLOR_ERROR);
 const colorDe = (miembro) => COLORES[roles.tipo(miembro)] ?? COLOR_OTRO;
@@ -166,6 +180,32 @@ async function manejarComando(i) {
         const totales = await db.totalesServicio(ss.map((m) => m.id));
         return responder(i, horas.textoListaSS(ss.map((m) => ({ nombre: m.displayName, minutos: totales.get(m.id).minutos }))), COLORES.SS);
       }
+      if (sub === 'nombre') {
+        if (!roles.esAdmin(i.member)) return error(i, 'Solo ADMIN puede registrar nombres.');
+        const usuario = i.options.getUser('usuario');
+        const nombre = i.options.getString('nombre').trim().replace(/\s+/g, ' ');
+        if (nombre.length < 3) return error(i, 'Escribe el nombre completo.');
+        await db.guardarNombre(usuario.id, nombre, i.user.id);
+        return responder(i, {
+          titulo: '🪪 Nombre registrado',
+          descripcion: `La constancia de ${usuario} saldrá a nombre de **${escapeMarkdown(nombre)}**.`,
+        }, COLORES.SS);
+      }
+      if (sub === 'constancia') {
+        if (!roles.esAdmin(i.member)) return error(i, 'Solo ADMIN puede generar constancias.');
+        const usuario = i.options.getUser('usuario');
+        if (!(await db.completados([usuario.id])).has(usuario.id)) return error(i, `${usuario} todavía no completa su servicio social.`);
+        await i.deferReply({ flags: EF });
+        const nombreDiscord = i.guild.members.cache.get(usuario.id)?.displayName ?? usuario.username;
+        const c = await generarConstancia(usuario.id, nombreDiscord);
+        return i.editReply({
+          embeds: [armarEmbed({
+            titulo: '📄 Constancia de servicio social',
+            descripcion: `Constancia de ${usuario}.${c.faltaNombre ? '\n\n⚠️ No tiene nombre completo registrado: se usó su nombre de Discord. Regístralo con `/servicio-social nombre`.' : ''}`,
+          }, COLORES.SS)],
+          files: [new AttachmentBuilder(c.archivo.attachment, { name: c.archivo.name })],
+        });
+      }
       // ajustar
       if (!roles.esAdmin(i.member)) return error(i, 'Solo ADMIN puede ajustar horas de servicio social.');
       const miembro = i.options.getMember('usuario');
@@ -200,6 +240,134 @@ async function manejarComando(i) {
         titulo: sub === 'agregar' ? '✅ Canal agregado' : '🗑️ Canal quitado',
         descripcion: sub === 'agregar' ? `🔊 Ahora se cuentan las horas en ${canal}.` : `🔇 ${canal} ya no cuenta para las horas.`,
       }, COLOR_BOT);
+    }
+
+    case 'youtube': {
+      if (!roles.esAdmin(i.member)) return error(i, 'Solo ADMIN puede administrar los canales de YouTube.');
+      if (sub === 'lista') {
+        const lista = await db.canalesYoutube();
+        return responder(i, {
+          titulo: '▶️ Canales de YouTube',
+          descripcion: lista.length
+            ? lineasHasta(lista.map((c) => `📺 **${escapeMarkdown(c.nombre)}**\n╰ https://www.youtube.com/channel/${c._id}`))
+            : '💤 No hay canales. Agrégalos con `/youtube agregar`.',
+          pie: `Se revisan cada ${cfg.youtube.cadaMinutos} minutos · ${horas.PIE}`,
+        }, COLOR_BOT);
+      }
+      await i.deferReply({ flags: EF });
+      const fallo = (texto) => i.editReply({ embeds: [armarEmbed({ descripcion: `⚠️ ${texto}` }, COLOR_ERROR)] });
+      const canalId = await youtube.resolverCanal(i.options.getString('enlace'));
+      if (!canalId) return fallo('No encontré ese canal. Usa el enlace `youtube.com/@usuario` o `youtube.com/channel/UC…`.');
+      if (sub === 'quitar') {
+        if (!(await db.quitarCanalYoutube(canalId))) return fallo('Ese canal no estaba en la lista.');
+        return i.editReply({ embeds: [armarEmbed({ titulo: '🗑️ Canal quitado', descripcion: 'Sus videos nuevos ya no se anunciarán.' }, COLOR_BOT)] });
+      }
+      const feed = await youtube.leerFeed(canalId).catch(() => null);
+      if (!feed) return fallo('Encontré el canal, pero YouTube no respondió su lista de videos. Intenta en un rato.');
+      if (!(await db.agregarCanalYoutube(canalId, feed.nombre, i.user.id))) return fallo(`**${escapeMarkdown(feed.nombre)}** ya estaba en la lista.`);
+      return i.editReply({ embeds: [armarEmbed({
+        titulo: '✅ Canal de YouTube agregado',
+        descripcion: `Desde ahora, cada video nuevo de **${escapeMarkdown(feed.nombre)}** se publicará en <#${cfg.canalNoticiasId}>. Los videos que ya tenía no se anuncian.`,
+      }, COLOR_BOT)] });
+    }
+
+    case 'compartir': {
+      if (!roles.esAdmin(i.member)) return error(i, 'Solo ADMIN puede compartir en noticias.');
+      let url = null;
+      try { url = new URL(i.options.getString('enlace').trim()); } catch { url = null; }
+      if (!url || !['http:', 'https:'].includes(url.protocol)) return error(i, 'Escribe un enlace completo, que empiece con `https://`.');
+      const linkedin = /(^|\.)(linkedin\.com|lnkd\.in)$/i.test(url.hostname);
+      const mensaje = i.options.getString('mensaje')?.trim();
+      const noticias = await client.channels.fetch(cfg.canalNoticiasId).catch(() => null);
+      if (!noticias) return error(i, 'No encontré el canal de noticias.');
+      const alumnos = roles.mencionAlumnos(i.guild);
+      const publicado = await noticias.send({
+        content: [alumnos.texto, linkedin ? '💼 **¡Nueva publicación en LinkedIn!**' : '📢 **¡Nueva publicación!**', mensaje, url.href].filter(Boolean).join('\n'),
+        allowedMentions: { roles: alumnos.ids },
+      });
+      return responder(i, { titulo: '✅ Publicado en noticias', descripcion: `[Ver la publicación](${publicado.url})` }, COLOR_BOT);
+    }
+
+    case 'reporte-horas': {
+      if (!roles.esAdmin(i.member)) return error(i, 'Solo ADMIN puede ver el reporte de horas.');
+      await i.deferReply({ flags: EF });
+      const d = await reporte.datosQuincena(i.guild, reporte.quincenaDe(horas.hoy()));
+      return i.editReply({
+        embeds: [armarEmbed(reporte.textoQuincena(d), COLORES.SS)],
+        files: [new AttachmentBuilder(reporte.csv(d), { name: reporte.nombreArchivo(d) })],
+      });
+    }
+
+    case 'dias-inhabiles': {
+      if (!roles.esAdmin(i.member)) return error(i, 'Solo ADMIN puede administrar los días inhábiles.');
+      if (sub === 'lista') {
+        const desde = horas.sumarDias(horas.hoy(), -31);
+        const lista = await db.listarInhabiles(desde);
+        const linea = (d) => `📅 **${horas.DIAS_LARGOS[horas.diaSemana(d._id)]} ${horas.ddmmyyyy(d._id)}**${d.motivo ? ` · ${escapeMarkdown(d.motivo)}` : ''}`;
+        return responder(i, {
+          titulo: '🏖️ Días inhábiles',
+          descripcion: lista.length ? lineasHasta(lista.map(linea)) : '💤 No hay días inhábiles registrados.',
+          pie: `Desde el ${horas.ddmmyyyy(desde)} · ${horas.PIE}`,
+        }, COLOR_BOT);
+      }
+      const fecha = horas.leerFecha(i.options.getString('fecha'));
+      if (!fecha) return error(i, 'Fecha inválida. Usa `dd/mm` o `dd/mm/yyyy`, por ejemplo `25/12` o `25/12/2026`.');
+      const dia = `${horas.DIAS_LARGOS[horas.diaSemana(fecha)]} ${horas.ddmmyyyy(fecha)}`;
+      if (sub === 'agregar') {
+        const motivo = i.options.getString('motivo')?.trim() || null;
+        if (!(await db.agregarInhabil(fecha, motivo, i.user.id))) return error(i, `El ${dia} ya era inhábil.`);
+        return responder(i, {
+          titulo: '🏖️ Día inhábil agregado',
+          descripcion: `El **${dia}** no habrá recordatorio de scrum ni aviso de días sin registro, y no cuenta como día sin registro en el reporte.`,
+        }, COLOR_BOT);
+      }
+      if (!(await db.quitarInhabil(fecha))) return error(i, `El ${dia} no estaba marcado como inhábil.`);
+      return responder(i, { titulo: '🗑️ Día inhábil quitado', descripcion: `El **${dia}** vuelve a ser día hábil.` }, COLOR_BOT);
+    }
+
+    case 'periodo': {
+      if (!roles.esAdmin(i.member)) return error(i, 'Solo ADMIN puede administrar los periodos de servicio social.');
+      if (sub === 'lista') {
+        const hoy = horas.hoy();
+        const todos = await db.periodos();
+        const ss = [...i.guild.members.cache.filter((m) => !m.user.bot && roles.esSS(m)).values()];
+        const nombreDe = (id) => i.guild.members.cache.get(id)?.displayName ?? 'Ya no está en el servidor';
+        const estado = (p) => (hoy < p.inicio ? '⏳ Por empezar' : hoy > p.fin ? '🏁 Terminado' : '🟢 En curso');
+        const conPeriodo = [...todos.values()]
+          .sort((a, b) => nombreDe(a._id).localeCompare(nombreDe(b._id), 'es', { sensitivity: 'base' }))
+          .map((p) => `👤 **${escapeMarkdown(nombreDe(p._id))}** · ${horas.ddmmyyyy(p.inicio)} → ${horas.ddmmyyyy(p.fin)} · ${estado(p)}`);
+        const sinPeriodo = ss.filter((m) => !todos.has(m.id)).map((m) => escapeMarkdown(m.displayName))
+          .sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+        return responder(i, {
+          titulo: '📅 Periodos de servicio social',
+          descripcion: conPeriodo.length ? lineasHasta(conPeriodo, 3000) : '💤 Ningún SS tiene periodo asignado.',
+          campos: sinPeriodo.length ? [horas.campo('🚫 Sin periodo (sin aviso de días sin registro)', lineasHasta(sinPeriodo, 1000), false)] : [],
+        }, COLORES.SS);
+      }
+      if (sub === 'quitar') {
+        const usuario = i.options.getUser('usuario');
+        if (!(await db.quitarPeriodo(usuario.id))) return error(i, `${usuario} no tenía periodo asignado.`);
+        return responder(i, {
+          titulo: '🗑️ Periodo quitado',
+          descripcion: `${usuario} ya no tiene periodo: deja de entrar en el aviso de días sin registro. Sus horas se siguen contando.`,
+        }, COLORES.SS);
+      }
+      // asignar
+      const miembro = i.options.getMember('usuario');
+      if (!roles.esSS(miembro)) return error(i, 'Solo se asignan periodos a colaboradores con rol SS.');
+      const inicio = horas.leerFecha(i.options.getString('inicio'));
+      const fin = horas.leerFecha(i.options.getString('fin'));
+      if (!inicio || !fin) return error(i, 'Fecha inválida. Usa `dd/mm` o `dd/mm/yyyy`, por ejemplo `01/12/2026`.');
+      if (fin < inicio) return error(i, 'La fecha de fin no puede ser antes de la de inicio.');
+      await db.asignarPeriodo(miembro.id, inicio, fin, i.user.id);
+      return responder(i, {
+        titulo: '📅 Periodo asignado',
+        descripcion: `${miembro} entra en el aviso de días sin registro de lunes a viernes (sin días inhábiles) dentro de su periodo, mientras no complete sus horas.`,
+        campos: [
+          horas.campo('🟢 Inicio', `**${horas.ddmmyyyy(inicio)}**`),
+          horas.campo('🏁 Fin', `**${horas.ddmmyyyy(fin)}**`),
+        ],
+      }, COLORES.SS);
     }
 
     case 'limpiar': {

@@ -10,9 +10,13 @@ GonGic registra **automáticamente** las horas de trabajo de **SS**, **Programad
 📅 Para otra fecha usa `dd/mm` o `dd/mm/yyyy`. Ej.: `/mis-horas semana fecha:21/10`
 
 ## 🎓 Servicio Social (SS)
-Tu meta es de **480 horas**. Todas tus horas en voz suman, y al llegar te llega un mensaje privado de felicitación 🎉
+Tu meta es de **480 horas**. Todas tus horas en voz suman, y al llegar te llega un mensaje privado de felicitación 🎉 con tu **constancia en PDF**.
 - `/servicio-social progreso` → horas que llevas, las que faltan y los ajustes de ADMIN
 - `/mis-horas` también te muestra tu avance al final
+
+📝 **Scrum diario:** de lunes a viernes publica tu update en **#update-scrum** (qué hiciste, qué harás y si tienes algún bloqueo). A las 18:00 el bot les recuerda; cuenta cualquier mensaje tuyo de ese día, hasta las 23:59.
+
+📅 Durante tu periodo de servicio, ADMIN revisa cada día hábil que hayas registrado horas y publicado tu update.
 
 Si te faltan horas por un error, avisa a ADMIN para que haga un ajuste.
 

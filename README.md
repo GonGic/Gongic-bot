@@ -15,7 +15,15 @@ Registro de horas en voz de los colaboradores del servidor **Gon Dev's**. Cada v
 
 - Meta de **480 horas** (`config.metaServicioHoras`). El acumulado son todas sus horas en voz más los ajustes de ADMIN. Al pasar la meta se marca como completado y se sigue registrando.
 - `/mis-horas` y `/horas-de` muestran al final su avance: `Servicio social: 125h 30m / 480h (26%) · Faltan 354h 30m`.
-- Al completar, el SS recibe un mensaje privado y se avisa en `CANAL_AVISOS_ID`, una sola vez. Si un ajuste lo baja de la meta, se volverá a avisar al completarla.
+- Al completar, el SS recibe un mensaje privado y se avisa en `CANAL_AVISOS_ID` (los dos con la constancia en PDF) y por privado a cada ADMIN, una sola vez. Si un ajuste lo baja de la meta, se volverá a avisar al completarla.
+- Si termina su periodo (`/periodo`) sin completar, cada ADMIN recibe un aviso privado.
+
+## Seguimiento automático (hora de CDMX)
+
+- **Lunes a viernes, 09:00:** en `CANAL_AVISOS_ID`, los SS con periodo vigente que el día hábil anterior no registraron horas o no publicaron en #update-scrum.
+- **Lunes a viernes, 18:00:** recordatorio de scrum en #update-scrum mencionando al rol SS.
+- **Días 1 y 16, 09:00:** reporte quincenal por privado a cada ADMIN, con CSV.
+- Los días inhábiles (`/dias-inhabiles`) no tienen recordatorio ni aviso.
 - Los ajustes solo cuentan para el servicio social, no aparecen en las horas por día, semana o mes.
 
 Programador y PM no tienen meta.
@@ -33,6 +41,13 @@ Todas las respuestas las ve solo quien usa el comando. La fecha es opcional, en 
 | `/servicio-social progreso` | SS | Su acumulado, lo que falta, la fecha de inicio y los ajustes |
 | `/servicio-social lista` | ADMIN y PM | Avance de todos los SS |
 | `/servicio-social ajustar usuario horas motivo [minutos]` | ADMIN | Suma o resta horas (con negativos) a un SS, sin bajar de 0 |
+| `/servicio-social nombre usuario nombre` | ADMIN | Nombre completo del SS para su constancia |
+| `/servicio-social constancia usuario` | ADMIN | Genera otra vez la constancia en PDF de un SS que ya completó |
+| `/periodo asignar usuario inicio fin\|quitar usuario\|lista` | ADMIN | Periodo de servicio de cada SS: solo dentro de esas fechas entra en el aviso de días sin registro |
+| `/dias-inhabiles agregar fecha [motivo]\|quitar fecha\|lista` | ADMIN | Días sin recordatorio de scrum ni aviso de días sin registro |
+| `/reporte-horas` | ADMIN | Horas de la quincena en curso, con CSV |
+| `/youtube agregar\|quitar enlace\|lista` | ADMIN | Canales de YouTube cuyos videos nuevos se publican solos en noticias (revisa cada 10 min) |
+| `/compartir enlace [mensaje]` | ADMIN | Publica un enlace en noticias (por ejemplo, un post de LinkedIn) |
 | `/canales agregar\|quitar\|lista` | ADMIN | Canales de voz donde se cuentan las horas |
 | `/limpiar [canal]` | ADMIN | Borra **todos** los mensajes de un canal de texto (por defecto, el actual), incluidos los fijados. Pide confirmación con botón |
 

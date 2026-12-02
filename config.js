@@ -18,9 +18,21 @@ module.exports = {
     PM: ['SS', 'Programador'],
   },
   rolesListaSS: ['ADMIN', 'PM'], // pueden ver /servicio-social lista
+  rolesAlumnos: ['Cuatrimestre', 'Semestre'], // se mencionan en los anuncios de YouTube y /compartir
 
   // ---- Servicio social ----
   metaServicioHoras: 480,
+
+  // ---- Seguimiento (hora de CDMX, formato HH:MM) ----
+  canalScrumId: '1524099382440628254', // #update-scrum: recordatorio diario y registro de quién publicó
+  horarios: {
+    avisoDiario: '09:00', // lun-vie: SS sin horas o sin scrum el día hábil anterior, en CANAL_AVISOS_ID
+    reporteQuincenal: '09:00', // días 1 y 16: quincena anterior por privado a cada ADMIN
+    recordatorioScrum: '18:00', // lun-vie (no inhábiles): recordatorio en #update-scrum
+  },
+  canalNoticiasId: '1284021721770229765', // 『noticias』: videos nuevos de YouTube y /compartir
+  youtube: { cadaMinutos: 10 }, // cada cuánto se revisan los canales de YouTube agregados con /youtube
+  firmaConstancia: 'Ing. Neri Alejandro Alvarez Esperon',
 
   zonaHoraria: 'America/Mexico_City',
   offsetUTC: '-06:00', // Ciudad de México ya no usa horario de verano
