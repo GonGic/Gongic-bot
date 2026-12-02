@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "discord.js": "^14.27.0",
-    "mongodb": "^7.7.0"
+    "mongodb": "^7.7.0",
+    "pdfkit": "^0.21.0"
   }
 }
