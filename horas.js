@@ -8,6 +8,12 @@ function hoy() {
   return new Date().toLocaleDateString('en-CA', { timeZone: cfg.zonaHoraria });
 }
 
+// Fecha 'YYYY-MM-DD' de CDMX en la que cae un instante.
+const fechaDe = (d) => d.toLocaleDateString('en-CA', { timeZone: cfg.zonaHoraria });
+
+// Hora actual de CDMX como 'HH:MM' (se compara como texto con los horarios de config).
+const horaActual = () => new Date().toLocaleTimeString('en-GB', { timeZone: cfg.zonaHoraria, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
 function partes(fecha) {
   const [y, m, d] = fecha.split('-').map(Number);
   return { y, m, d };
@@ -22,6 +28,18 @@ function sumarDias(fecha, n) {
 const inicioDelDia = (fecha) => new Date(`${fecha}T00:00:00.000${cfg.offsetUTC}`);
 const ddmm = (fecha) => `${fecha.slice(8, 10)}/${fecha.slice(5, 7)}`;
 const diaSemana = (fecha) => new Date(`${fecha}T00:00:00Z`).getUTCDay(); // 0 = domingo
+
+const ddmmyyyy = (fecha) => `${fecha.slice(8, 10)}/${fecha.slice(5, 7)}/${fecha.slice(0, 4)}`;
+
+// Lunes a viernes y no marcado como inhábil (inhabiles = Map o Set de fechas).
+const esHabil = (fecha, inhabiles) => diaSemana(fecha) >= 1 && diaSemana(fecha) <= 5 && !inhabiles.has(fecha);
+
+// Lista de fechas de "desde" a "hasta" (incluidas).
+function rango(desde, hasta) {
+  const fechas = [];
+  for (let f = desde; f <= hasta; f = sumarDias(f, 1)) fechas.push(f);
+  return fechas;
+}
 
 // Lee "dd/mm" o "dd/mm/yyyy". Sin año, toma el actual. Sin texto, devuelve hoy. Si no es válida, null.
 function leerFecha(texto) {
@@ -268,6 +286,8 @@ function textoCompletado(miembroId, nombre, minutos, paraCanal) {
 }
 
 module.exports = {
+  fechaDe, horaActual, sumarDias, diaSemana, inicioDelDia, ddmm, ddmmyyyy, esHabil, rango, tramosDelDia, totalesPorDia,
+  fechaLarga, DIAS_LARGOS, campo,
   hoy, leerFecha, lunesDe, duracion, textoDia, textoSemana, textoMes,
   campoServicio, textoProgreso, textoListaSS, textoAjuste, textoCompletado, META_MIN, PIE, barra,
 };
